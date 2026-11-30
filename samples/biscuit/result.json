@@ -1,0 +1,166 @@
+{
+  "ok": true,
+  "mode": "saved",
+  "checkedOn": "2026-11-24",
+  "seconds": 16.7,
+  "record": {
+    "fields": [
+      {
+        "key": "name",
+        "label": "Name",
+        "value": "Biscuit",
+        "source": "surrender"
+      },
+      {
+        "key": "species",
+        "label": "Species",
+        "value": "Canine",
+        "source": "vet"
+      },
+      {
+        "key": "breed_primary",
+        "label": "Primary breed",
+        "value": "Beagle mix",
+        "source": "surrender"
+      },
+      {
+        "key": "breed_secondary",
+        "label": "Secondary breed / mix",
+        "value": null,
+        "source": null
+      },
+      {
+        "key": "sex",
+        "label": "Sex",
+        "value": "Male",
+        "source": "surrender"
+      },
+      {
+        "key": "altered",
+        "label": "Spayed/neutered",
+        "value": "Yes",
+        "source": "surrender"
+      },
+      {
+        "key": "age",
+        "label": "Age",
+        "value": "About 4 years",
+        "source": "surrender"
+      },
+      {
+        "key": "size",
+        "label": "Size",
+        "value": null,
+        "source": null
+      },
+      {
+        "key": "weight",
+        "label": "Weight",
+        "value": "28.4 lb",
+        "source": "vet"
+      },
+      {
+        "key": "color",
+        "label": "Color / coat",
+        "value": "Tri-color (black, tan, white)",
+        "source": "surrender"
+      },
+      {
+        "key": "microchip",
+        "label": "Microchip",
+        "value": "985112004471",
+        "source": "surrender"
+      },
+      {
+        "key": "intake_date",
+        "label": "Intake date",
+        "value": "2026-11-18",
+        "source": "surrender"
+      },
+      {
+        "key": "intake_type",
+        "label": "Intake type",
+        "value": "Owner surrender",
+        "source": "surrender"
+      },
+      {
+        "key": "surrender_reason",
+        "label": "Reason for surrender",
+        "value": "We are moving into an apartment that does not allow dogs.",
+        "source": "surrender"
+      },
+      {
+        "key": "medical_history",
+        "label": "Medical history",
+        "value": "Ear infection in August 2026, treated at Pine Hollow Animal Clinic, all cleared up. Otherwise healthy.",
+        "source": "surrender"
+      },
+      {
+        "key": "medications",
+        "label": "Medications",
+        "value": "Monthly heartworm/flea prevention",
+        "source": "vet"
+      },
+      {
+        "key": "good_with_kids",
+        "label": "Good with kids",
+        "value": "yes",
+        "source": "surrender"
+      },
+      {
+        "key": "good_with_dogs",
+        "label": "Good with dogs",
+        "value": "yes",
+        "source": "surrender"
+      },
+      {
+        "key": "good_with_cats",
+        "label": "Good with cats",
+        "value": "unknown",
+        "source": "surrender"
+      },
+      {
+        "key": "house_trained",
+        "label": "House-trained",
+        "value": "yes",
+        "source": "surrender"
+      },
+      {
+        "key": "energy_level",
+        "label": "Energy level",
+        "value": "Medium",
+        "source": "surrender"
+      },
+      {
+        "key": "behavior_notes",
+        "label": "Behavior notes",
+        "value": "Lives with our two kids (6 and 9) and our older beagle. Loves walks and follows his nose everywhere. Knows \"sit\" and \"paw\". Howls if left alone for a long time. Friendly and food-motivated. Easy to handle for exams.",
+        "source": "surrender"
+      }
+    ],
+    "vaccines": [
+      {
+        "name": "Rabies (3-year)",
+        "given": "2026-03-02",
+        "due": "2029-03-02",
+        "dueRaw": null,
+        "source": "vet"
+      },
+      {
+        "name": "DHPP (3-year)",
+        "given": "2026-03-02",
+        "due": "2029-03-02",
+        "dueRaw": null,
+        "source": "vet"
+      }
+    ]
+  },
+  "bio": "Biscuit is a friendly male Beagle mix, about 4 years old and weighing 28.4 pounds. He has a beautiful tri-color coat of black, tan, and white. Biscuit is house trained, good with kids and other dogs, and enjoys walks where he loves to follow his nose. He knows the commands \"sit\" and \"paw\" and is easy to handle during exams. Biscuit had an ear infection in August 2026 that has been fully treated. He is up to date on vaccines and receives monthly heartworm and flea prevention. Biscuit would do best in a home where he isn’t left alone for long periods, as he tends to howl. Ask about Biscuit!",
+  "flags": [
+    {
+      "level": "info",
+      "text": "Good with cats: not stated in the paperwork"
+    }
+  ],
+  "runDate": "2026-11-24"
+}

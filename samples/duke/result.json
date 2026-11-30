@@ -1,0 +1,166 @@
+{
+  "ok": true,
+  "mode": "saved",
+  "checkedOn": "2026-11-24",
+  "seconds": 8,
+  "record": {
+    "fields": [
+      {
+        "key": "name",
+        "label": "Name",
+        "value": "Duke",
+        "source": "surrender"
+      },
+      {
+        "key": "species",
+        "label": "Species",
+        "value": "Canine",
+        "source": "vet"
+      },
+      {
+        "key": "breed_primary",
+        "label": "Primary breed",
+        "value": "Labrador Retriever",
+        "source": "vet"
+      },
+      {
+        "key": "breed_secondary",
+        "label": "Secondary breed / mix",
+        "value": "German Shepherd mix",
+        "source": "vet"
+      },
+      {
+        "key": "sex",
+        "label": "Sex",
+        "value": "Male",
+        "source": "surrender"
+      },
+      {
+        "key": "altered",
+        "label": "Spayed/neutered",
+        "value": "No",
+        "source": "surrender"
+      },
+      {
+        "key": "age",
+        "label": "Age",
+        "value": "about 6",
+        "source": "surrender"
+      },
+      {
+        "key": "size",
+        "label": "Size",
+        "value": null,
+        "source": null
+      },
+      {
+        "key": "weight",
+        "label": "Weight",
+        "value": "74.2 lb",
+        "source": "vet"
+      },
+      {
+        "key": "color",
+        "label": "Color / coat",
+        "value": "black + tan",
+        "source": "surrender"
+      },
+      {
+        "key": "microchip",
+        "label": "Microchip",
+        "value": "900164001882",
+        "source": "surrender"
+      },
+      {
+        "key": "intake_date",
+        "label": "Intake date",
+        "value": "2026-11-18",
+        "source": "surrender"
+      },
+      {
+        "key": "intake_type",
+        "label": "Intake type",
+        "value": "Owner surrender",
+        "source": "surrender"
+      },
+      {
+        "key": "surrender_reason",
+        "label": "Reason for surrender",
+        "value": "New landlord - no big dogs allowed",
+        "source": "surrender"
+      },
+      {
+        "key": "medical_history",
+        "label": "Medical history",
+        "value": "stiff back legs, vet said early arthritis",
+        "source": "surrender"
+      },
+      {
+        "key": "medications",
+        "label": "Medications",
+        "value": "Carprofen 75 mg, once daily as needed",
+        "source": "vet"
+      },
+      {
+        "key": "good_with_kids",
+        "label": "Good with kids",
+        "value": "yes",
+        "source": "surrender"
+      },
+      {
+        "key": "good_with_dogs",
+        "label": "Good with dogs",
+        "value": "yes",
+        "source": "surrender"
+      },
+      {
+        "key": "good_with_cats",
+        "label": "Good with cats",
+        "value": "no",
+        "source": "surrender"
+      },
+      {
+        "key": "house_trained",
+        "label": "House-trained",
+        "value": "yes",
+        "source": "surrender"
+      },
+      {
+        "key": "energy_level",
+        "label": "Energy level",
+        "value": "medium, slower lately",
+        "source": "surrender"
+      },
+      {
+        "key": "behavior_notes",
+        "label": "Behavior notes",
+        "value": "Big gentle guy. Pulls on the leash. Scared of thunder, hides in the tub. Great w/ my nephews. calm ones. Calm for exam. Nervous with loud noises in the clinic.",
+        "source": "surrender"
+      }
+    ],
+    "vaccines": [
+      {
+        "name": "Rabies (3-year)",
+        "given": "2025-12-05",
+        "due": "2028-12-05",
+        "dueRaw": null,
+        "source": "vet"
+      },
+      {
+        "name": "DHPP (3-year)",
+        "given": "2025-12-05",
+        "due": "2028-12-05",
+        "dueRaw": null,
+        "source": "vet"
+      }
+    ]
+  },
+  "bio": "Duke is a handsome 6-year-old male Labrador Retriever and German Shepherd mix with a black and tan coat. He weighs about 74 pounds and is house trained. Duke gets along well with kids and other dogs, though he does not do well with cats. He has a medium energy level but has been slower lately. Duke can pull on the leash and is scared of thunder, often hiding in the tub during storms. He has some stiffness in his back legs due to early arthritis and takes Carprofen as needed. Duke’s vaccines are up to date. Ask about Duke!",
+  "flags": [
+    {
+      "level": "warn",
+      "text": "Couldn't read Weight on the surrender form"
+    }
+  ],
+  "runDate": "2026-11-24"
+}

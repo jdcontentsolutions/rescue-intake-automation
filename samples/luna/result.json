@@ -1,0 +1,174 @@
+{
+  "ok": true,
+  "mode": "saved",
+  "checkedOn": "2026-11-24",
+  "seconds": 7.5,
+  "record": {
+    "fields": [
+      {
+        "key": "name",
+        "label": "Name",
+        "value": "Luna",
+        "source": "surrender"
+      },
+      {
+        "key": "species",
+        "label": "Species",
+        "value": "Canine",
+        "source": "vet"
+      },
+      {
+        "key": "breed_primary",
+        "label": "Primary breed",
+        "value": "Husky mix",
+        "source": "surrender"
+      },
+      {
+        "key": "breed_secondary",
+        "label": "Secondary breed / mix",
+        "value": null,
+        "source": null
+      },
+      {
+        "key": "sex",
+        "label": "Sex",
+        "value": "Female",
+        "source": "surrender"
+      },
+      {
+        "key": "altered",
+        "label": "Spayed/neutered",
+        "value": "Yes",
+        "source": "surrender"
+      },
+      {
+        "key": "age",
+        "label": "Age",
+        "value": "3 years",
+        "source": "surrender"
+      },
+      {
+        "key": "size",
+        "label": "Size",
+        "value": null,
+        "source": null
+      },
+      {
+        "key": "weight",
+        "label": "Weight",
+        "value": "46 lb",
+        "source": "surrender"
+      },
+      {
+        "key": "color",
+        "label": "Color / coat",
+        "value": "Gray and white, blue eyes",
+        "source": "surrender"
+      },
+      {
+        "key": "microchip",
+        "label": "Microchip",
+        "value": null,
+        "source": null
+      },
+      {
+        "key": "intake_date",
+        "label": "Intake date",
+        "value": "2026-11-18",
+        "source": "surrender"
+      },
+      {
+        "key": "intake_type",
+        "label": "Intake type",
+        "value": "Owner surrender",
+        "source": "surrender"
+      },
+      {
+        "key": "surrender_reason",
+        "label": "Reason for surrender",
+        "value": "New job with long hours. She needs more exercise than we can give her.",
+        "source": "surrender"
+      },
+      {
+        "key": "medical_history",
+        "label": "Medical history",
+        "value": "Healthy. Spayed as a puppy.",
+        "source": "surrender"
+      },
+      {
+        "key": "medications",
+        "label": "Medications",
+        "value": "None",
+        "source": "surrender"
+      },
+      {
+        "key": "good_with_kids",
+        "label": "Good with kids",
+        "value": "yes",
+        "source": "surrender"
+      },
+      {
+        "key": "good_with_dogs",
+        "label": "Good with dogs",
+        "value": "yes",
+        "source": "surrender"
+      },
+      {
+        "key": "good_with_cats",
+        "label": "Good with cats",
+        "value": "no",
+        "source": "surrender"
+      },
+      {
+        "key": "house_trained",
+        "label": "House-trained",
+        "value": "Yes",
+        "source": "surrender"
+      },
+      {
+        "key": "energy_level",
+        "label": "Energy level",
+        "value": "High",
+        "source": "surrender"
+      },
+      {
+        "key": "behavior_notes",
+        "label": "Behavior notes",
+        "value": "Very playful and talkative (howls and \"talks\"). Loves to run. Has dug under our fence twice, needs a tall fenced yard. Chases cats and squirrels. Sweet with our teenagers. Very vocal, energetic. Tolerates exam with treats.",
+        "source": "surrender"
+      }
+    ],
+    "vaccines": [
+      {
+        "name": "DHPP",
+        "given": "2024-05-15",
+        "due": "2025-05-15",
+        "dueRaw": null,
+        "source": "vet"
+      },
+      {
+        "name": "Rabies",
+        "given": "2025-09-01",
+        "due": "2028-09-01",
+        "dueRaw": null,
+        "source": "vet"
+      }
+    ]
+  },
+  "bio": "Luna is a 46-pound female Husky mix with striking gray and white fur and bright blue eyes. She is spayed, house trained, and very playful with a high energy level. Luna loves to run and is talkative, often howling and “talking” to express herself. She gets along well with kids and other dogs but does not do well with cats, as she tends to chase them. Luna has a history of digging under fences, so she needs a tall fenced yard where she can safely burn off her energy. She is healthy and tolerant of exams when given treats. Ask about Luna!",
+  "flags": [
+    {
+      "level": "warn",
+      "text": "DHPP is overdue (due 2025-05-15)"
+    },
+    {
+      "level": "warn",
+      "text": "No microchip number found"
+    },
+    {
+      "level": "warn",
+      "text": "Age differs: surrender form says \"3 years\", vet record says \"5 years (DOB approx. 2021, per records transferred from previous clinic)\""
+    }
+  ],
+  "runDate": "2026-11-24"
+}

@@ -1,0 +1,520 @@
+{
+  "name": "Shelter Intake Demo",
+  "nodes": [
+    {
+      "id": "webhook",
+      "name": "Intake In",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "a3c1e7f2-5b84-4d0e-9f61-2c7d8e4b9a10",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shelter-intake-demo",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {
+          "binaryData": true,
+          "binaryPropertyName": "file",
+          "allowedOrigins": "https://jdcontentsolutions.com,https://www.jdcontentsolutions.com,http://127.0.0.1:8000,http://localhost:8000"
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_HEADER_AUTH_CREDENTIAL_ID",
+          "name": "Shelter Demo Key"
+        }
+      }
+    },
+    {
+      "id": "prepare",
+      "name": "Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Why Code: turns uploaded files into base64 parts for OpenAI and runs the shared, tested upload check.\n// Shared logic below is pasted from demo/logic/intake-logic.mjs by build-workflow.mjs. Do not edit here.\n// Shelter Intake Demo: pure logic shared by the n8n workflow (pasted into Code nodes with \"export \" removed)\n// and the web page. No imports, no Node-only APIs.\n// Field order: Petstablished's add-pet form is not public (checked 2026-11-23), so this is a typical shelter order.\n\nconst FIELDS = [\n  ['name', 'Name'], ['species', 'Species'], ['breed_primary', 'Primary breed'], ['breed_secondary', 'Secondary breed / mix'],\n  ['sex', 'Sex'], ['altered', 'Spayed/neutered'], ['age', 'Age'], ['size', 'Size'], ['weight', 'Weight'],\n  ['color', 'Color / coat'], ['microchip', 'Microchip'], ['intake_date', 'Intake date'], ['intake_type', 'Intake type'],\n  ['surrender_reason', 'Reason for surrender'], ['medical_history', 'Medical history'], ['medications', 'Medications'],\n  ['good_with_kids', 'Good with kids'], ['good_with_dogs', 'Good with dogs'], ['good_with_cats', 'Good with cats'],\n  ['house_trained', 'House-trained'], ['energy_level', 'Energy level'], ['behavior_notes', 'Behavior notes'],\n].map(([key, label]) => ({ key, label }));\n\nconst LIMITS = { perDay: 8, perMonth: 150 };\n\nconst DOC_NAMES = { surrender: 'surrender form', vet: 'vet record', vaccine: 'vaccine card' };\nconst docName = (d) => DOC_NAMES[d] || d || 'paperwork';\nconst labelOf = (key) => (FIELDS.find((f) => f.key === key) || { label: key }).label;\nconst isoDate = (s) => typeof s === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));\nconst addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);\nconst present = (v) => v !== null && v !== undefined && String(v).trim() !== '';\n// \"None on file\", \"N/A\", \"Not chipped\" mean there is no microchip number.\nconst NO_CHIP = /^\\s*(none|n\\/?a|unknown|not\\b|no\\b)/i;\nconst hasChip = (f) => !!f && present(f.value) && !NO_CHIP.test(String(f.value));\n\n/** Things staff should check, warnings first. */\nfunction computeFlags(extraction, checkedOn) {\n  const fields = (extraction && extraction.fields) || {};\n  const vaccines = (extraction && extraction.vaccines) || [];\n  const hasAnything = Object.values(fields).some((f) => f && present(f.value) && f.value !== 'unknown') || vaccines.length > 0;\n  if (!hasAnything) return [{ level: 'warn', text: 'No animal details found in these files' }];\n\n  const flags = [];\n  const soon = addDays(checkedOn, 30);\n  for (const v of vaccines) {\n    if (!isoDate(v.due)) {\n      flags.push({ level: 'warn', text: `${v.name}: due date unclear (\"${v.dueRaw ?? v.due ?? 'not given'}\")` });\n    } else if (v.due < checkedOn) {\n      flags.push({ level: 'warn', text: `${v.name} is overdue (due ${v.due})` });\n    } else if (v.due <= soon) {\n      flags.push({ level: 'warn', text: `${v.name} is due soon (${v.due})` });\n    }\n  }\n  if (!hasChip(fields.microchip)) flags.push({ level: 'warn', text: 'No microchip number found' });\n  for (const c of (extraction.conflicts || [])) {\n    const parts = (c.values || []).map((x) => `${docName(x.document)} says \"${x.value}\"`).join(', ');\n    flags.push({ level: 'warn', text: `${labelOf(c.field)} differs: ${parts}` });\n  }\n  for (const u of (extraction.unreadable || [])) {\n    flags.push({ level: 'warn', text: `Couldn't read ${labelOf(u.field)} on the ${docName(u.document)}` });\n  }\n  for (const key of ['good_with_kids', 'good_with_dogs', 'good_with_cats']) {\n    const v = fields[key] && fields[key].value;\n    if (!present(v) || v === 'unknown') flags.push({ level: 'info', text: `${labelOf(key)}: not stated in the paperwork` });\n  }\n  return [...flags.filter((f) => f.level === 'warn'), ...flags.filter((f) => f.level === 'info')];\n}\n\n/** Counter keys for the run limits, by UTC date. */\nfunction limitKeys(now) {\n  const iso = now.toISOString();\n  return { day: `day:${iso.slice(0, 10)}`, month: `month:${iso.slice(0, 7)}` };\n}\n\n/** Runs so far, from the run log (one row per run: {day, month}). */\nfunction countRuns(rows, keys) {\n  const list = rows || [];\n  return { day: list.filter((r) => r.day === keys.day).length, month: list.filter((r) => r.month === keys.month).length };\n}\n\nfunction checkLimits(dayCount, monthCount, limits = LIMITS) {\n  if (monthCount >= limits.perMonth) return { ok: false, reason: 'limit_month' };\n  if (dayCount >= limits.perDay) return { ok: false, reason: 'limit_day' };\n  return { ok: true };\n}\n\nconst OK_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];\nconst MAX_BYTES = 5 * 1024 * 1024;\nconst MAX_PDF_PAGES = 3;\n\nfunction validateUpload(files) {\n  if (!files || files.length === 0) return { ok: false, message: 'Add at least one file.' };\n  if (files.length > 3) return { ok: false, message: 'Up to 3 files, please.' };\n  for (const f of files) {\n    if (!OK_TYPES.includes(f.type) || !(f.size > 0) || f.size > MAX_BYTES)\n      return { ok: false, message: 'Use JPG, PNG or PDF files under 5 MB.' };\n    // Each PDF page is read as text and as a picture, so long PDFs cost far more than the budget allows.\n    if (f.type === 'application/pdf' && f.pages > MAX_PDF_PAGES) return { ok: false, message: 'PDFs can be up to 3 pages each.' };\n  }\n  return { ok: true };\n}\n\n/** The success response the page shows. */\nfunction buildResponse(extraction, bio, checkedOn, seconds) {\n  const fields = (extraction && extraction.fields) || {};\n  return {\n    ok: true, mode: 'live', checkedOn, seconds,\n    record: {\n      fields: FIELDS.map(({ key, label }) => {\n        const f = fields[key];\n        const has = key === 'microchip' ? hasChip(f) : f && present(f.value);\n        return { key, label, value: has ? String(f.value) : null, source: has ? (f.source ?? null) : null };\n      }),\n      vaccines: ((extraction && extraction.vaccines) || []).map((v) => ({\n        name: v.name, given: v.given ?? null, due: v.due ?? null, dueRaw: v.dueRaw ?? null, source: v.source ?? null,\n      })),\n    },\n    bio,\n    flags: computeFlags(extraction, checkedOn),\n  };\n}\n\n// ---- node code ----\n\nconst item = $input.first();\nconst bin = item.binary || {};\nconst files = [];\nfor (const key of Object.keys(bin)) {\n  const buf = await this.helpers.getBinaryDataBuffer(0, key);\n  // Rough PDF page count: each page object has \"/Type /Page\" (\"/Pages\" is the page tree, not a page).\n  const pages = bin[key].mimeType === 'application/pdf' ? (buf.toString('latin1').match(/\\/Type\\s*\\/Page(?![a-z])/g) || []).length : 0;\n  files.push({ name: bin[key].fileName || key, type: bin[key].mimeType, size: buf.length, pages, b64: buf.toString('base64') });\n}\nconst startedAt = Date.now();\nconst keys = limitKeys(new Date());\nconst check = validateUpload(files);\nif (!check.ok) return [{ json: { ok: false, response: { ok: false, reason: 'bad_file', message: check.message } } }];\nconst content = [{ type: 'input_text', text: \"You read intake paperwork for a dog arriving at an animal shelter: an owner surrender form, a vet record, and/or a vaccine card. The files may come in any order; work out which is which.\\nFill in the JSON exactly. Rules:\\n- Use ONLY what is written in the documents. If something is not written, its value is null. Never guess or infer (no guessing breed, age, or \\\"good with\\\" answers).\\n- source = which document the value came from: \\\"surrender\\\", \\\"vet\\\" or \\\"vaccine\\\". If two documents agree, prefer the surrender form for home-life fields and the vet record for medical fields.\\n- good_with_kids / good_with_dogs / good_with_cats: \\\"yes\\\", \\\"no\\\" or \\\"unknown\\\" (unknown when no box is ticked or it isn't mentioned). Copy short qualifiers into behavior_notes (e.g. \\\"only calm dogs\\\").\\n- altered: \\\"Yes\\\" or \\\"No\\\". sex: \\\"Male\\\" or \\\"Female\\\". age: as written (e.g. \\\"About 4 years\\\"). weight: with unit.\\n- intake_date: the surrender date as YYYY-MM-DD. intake_type: \\\"Owner surrender\\\" if it is a surrender form.\\n- medical_history: short summary of conditions and treatments with dates. medications: current medications or null.\\n- behavior_notes: short summary of personality and habits from all documents.\\n- vaccines: one entry per vaccine (merge duplicates across documents). given/due as YYYY-MM-DD only when the full date is certain, else null with the original text in dueRaw.\\n- unreadable: check every handwritten or filled-in answer on every document. List each one that is scribbled over, crossed out, smudged or illegible, with its document. List it EVEN IF you found the value on another document (staff must know the form was unreadable there).\\n- conflicts: fields where two documents state different values (e.g. age \\\"3 years\\\" vs \\\"5 years\\\"). Only real disagreements, not rounding (28 lb vs 28.4 lb is not a conflict).\\n- If the files are not animal intake paperwork, return every field null and empty lists.\" }];\nfiles.forEach((f, i) => {\n  content.push({ type: 'input_text', text: 'File ' + (i + 1) + ': ' + f.name });\n  if (f.type === 'application/pdf') content.push({ type: 'input_file', filename: f.name, file_data: 'data:application/pdf;base64,' + f.b64 });\n  else content.push({ type: 'input_image', image_url: 'data:' + f.type + ';base64,' + f.b64, detail: 'high' });\n});\nconst extractBody = { model: \"gpt-4.1-mini\", store: false, temperature: 0, max_output_tokens: 2500,\n  input: [{ role: 'user', content }],\n  text: { format: { type: 'json_schema', name: 'intake', strict: true, schema: {\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"fields\",\"vaccines\",\"unreadable\",\"conflicts\"],\"properties\":{\"fields\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"species\",\"breed_primary\",\"breed_secondary\",\"sex\",\"altered\",\"age\",\"size\",\"weight\",\"color\",\"microchip\",\"intake_date\",\"intake_type\",\"surrender_reason\",\"medical_history\",\"medications\",\"good_with_kids\",\"good_with_dogs\",\"good_with_cats\",\"house_trained\",\"energy_level\",\"behavior_notes\"],\"properties\":{\"name\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"species\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"breed_primary\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"breed_secondary\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"sex\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"altered\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"age\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"size\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"weight\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"color\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"microchip\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"intake_date\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"intake_type\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"surrender_reason\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"medical_history\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"medications\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"good_with_kids\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"good_with_dogs\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"good_with_cats\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"house_trained\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"energy_level\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}},\"behavior_notes\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"value\",\"source\"],\"properties\":{\"value\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}}}},\"vaccines\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"given\",\"due\",\"dueRaw\",\"source\"],\"properties\":{\"name\":{\"type\":\"string\"},\"given\":{\"type\":[\"string\",\"null\"]},\"due\":{\"type\":[\"string\",\"null\"]},\"dueRaw\":{\"type\":[\"string\",\"null\"]},\"source\":{\"type\":[\"string\",\"null\"],\"enum\":[\"surrender\",\"vet\",\"vaccine\",null]}}}},\"unreadable\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"field\",\"document\"],\"properties\":{\"field\":{\"type\":\"string\",\"enum\":[\"name\",\"species\",\"breed_primary\",\"breed_secondary\",\"sex\",\"altered\",\"age\",\"size\",\"weight\",\"color\",\"microchip\",\"intake_date\",\"intake_type\",\"surrender_reason\",\"medical_history\",\"medications\",\"good_with_kids\",\"good_with_dogs\",\"good_with_cats\",\"house_trained\",\"energy_level\",\"behavior_notes\"]},\"document\":{\"type\":\"string\",\"enum\":[\"surrender\",\"vet\",\"vaccine\"]}}}},\"conflicts\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"field\",\"values\"],\"properties\":{\"field\":{\"type\":\"string\",\"enum\":[\"name\",\"species\",\"breed_primary\",\"breed_secondary\",\"sex\",\"altered\",\"age\",\"size\",\"weight\",\"color\",\"microchip\",\"intake_date\",\"intake_type\",\"surrender_reason\",\"medical_history\",\"medications\",\"good_with_kids\",\"good_with_dogs\",\"good_with_cats\",\"house_trained\",\"energy_level\",\"behavior_notes\"]},\"values\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"document\",\"value\"],\"properties\":{\"document\":{\"type\":\"string\",\"enum\":[\"surrender\",\"vet\",\"vaccine\"]},\"value\":{\"type\":\"string\"}}}}}}}}} } } };\nreturn [{ json: { ok: true, startedAt, keys, extractBody } }];"
+      },
+      "notes": "Why Code: turns uploaded files into base64 parts for OpenAI and runs the shared, tested upload check."
+    },
+    {
+      "id": "files-ok-",
+      "name": "Files OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "Files OK?",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "log-run",
+      "name": "Log Run",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "lfOBlwmDPtmb1V7s"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "day": "={{ $('Prepare').first().json.keys.day }}",
+            "month": "={{ $('Prepare').first().json.keys.month }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "day",
+              "displayName": "day",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "month",
+              "displayName": "month",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "get-runs",
+      "name": "Get Runs",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        0
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "lfOBlwmDPtmb1V7s"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "month",
+              "condition": "eq",
+              "keyValue": "={{ $('Prepare').first().json.keys.month }}"
+            }
+          ]
+        },
+        "returnAll": true
+      }
+    },
+    {
+      "id": "check-limits",
+      "name": "Check Limits",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Why Code: counts this run plus all others in the run log (one row per run, so simultaneous runs see each other) and applies the shared, tested limits.\n// Shared logic below is pasted from demo/logic/intake-logic.mjs by build-workflow.mjs. Do not edit here.\n// Shelter Intake Demo: pure logic shared by the n8n workflow (pasted into Code nodes with \"export \" removed)\n// and the web page. No imports, no Node-only APIs.\n// Field order: Petstablished's add-pet form is not public (checked 2026-11-23), so this is a typical shelter order.\n\nconst FIELDS = [\n  ['name', 'Name'], ['species', 'Species'], ['breed_primary', 'Primary breed'], ['breed_secondary', 'Secondary breed / mix'],\n  ['sex', 'Sex'], ['altered', 'Spayed/neutered'], ['age', 'Age'], ['size', 'Size'], ['weight', 'Weight'],\n  ['color', 'Color / coat'], ['microchip', 'Microchip'], ['intake_date', 'Intake date'], ['intake_type', 'Intake type'],\n  ['surrender_reason', 'Reason for surrender'], ['medical_history', 'Medical history'], ['medications', 'Medications'],\n  ['good_with_kids', 'Good with kids'], ['good_with_dogs', 'Good with dogs'], ['good_with_cats', 'Good with cats'],\n  ['house_trained', 'House-trained'], ['energy_level', 'Energy level'], ['behavior_notes', 'Behavior notes'],\n].map(([key, label]) => ({ key, label }));\n\nconst LIMITS = { perDay: 8, perMonth: 150 };\n\nconst DOC_NAMES = { surrender: 'surrender form', vet: 'vet record', vaccine: 'vaccine card' };\nconst docName = (d) => DOC_NAMES[d] || d || 'paperwork';\nconst labelOf = (key) => (FIELDS.find((f) => f.key === key) || { label: key }).label;\nconst isoDate = (s) => typeof s === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));\nconst addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);\nconst present = (v) => v !== null && v !== undefined && String(v).trim() !== '';\n// \"None on file\", \"N/A\", \"Not chipped\" mean there is no microchip number.\nconst NO_CHIP = /^\\s*(none|n\\/?a|unknown|not\\b|no\\b)/i;\nconst hasChip = (f) => !!f && present(f.value) && !NO_CHIP.test(String(f.value));\n\n/** Things staff should check, warnings first. */\nfunction computeFlags(extraction, checkedOn) {\n  const fields = (extraction && extraction.fields) || {};\n  const vaccines = (extraction && extraction.vaccines) || [];\n  const hasAnything = Object.values(fields).some((f) => f && present(f.value) && f.value !== 'unknown') || vaccines.length > 0;\n  if (!hasAnything) return [{ level: 'warn', text: 'No animal details found in these files' }];\n\n  const flags = [];\n  const soon = addDays(checkedOn, 30);\n  for (const v of vaccines) {\n    if (!isoDate(v.due)) {\n      flags.push({ level: 'warn', text: `${v.name}: due date unclear (\"${v.dueRaw ?? v.due ?? 'not given'}\")` });\n    } else if (v.due < checkedOn) {\n      flags.push({ level: 'warn', text: `${v.name} is overdue (due ${v.due})` });\n    } else if (v.due <= soon) {\n      flags.push({ level: 'warn', text: `${v.name} is due soon (${v.due})` });\n    }\n  }\n  if (!hasChip(fields.microchip)) flags.push({ level: 'warn', text: 'No microchip number found' });\n  for (const c of (extraction.conflicts || [])) {\n    const parts = (c.values || []).map((x) => `${docName(x.document)} says \"${x.value}\"`).join(', ');\n    flags.push({ level: 'warn', text: `${labelOf(c.field)} differs: ${parts}` });\n  }\n  for (const u of (extraction.unreadable || [])) {\n    flags.push({ level: 'warn', text: `Couldn't read ${labelOf(u.field)} on the ${docName(u.document)}` });\n  }\n  for (const key of ['good_with_kids', 'good_with_dogs', 'good_with_cats']) {\n    const v = fields[key] && fields[key].value;\n    if (!present(v) || v === 'unknown') flags.push({ level: 'info', text: `${labelOf(key)}: not stated in the paperwork` });\n  }\n  return [...flags.filter((f) => f.level === 'warn'), ...flags.filter((f) => f.level === 'info')];\n}\n\n/** Counter keys for the run limits, by UTC date. */\nfunction limitKeys(now) {\n  const iso = now.toISOString();\n  return { day: `day:${iso.slice(0, 10)}`, month: `month:${iso.slice(0, 7)}` };\n}\n\n/** Runs so far, from the run log (one row per run: {day, month}). */\nfunction countRuns(rows, keys) {\n  const list = rows || [];\n  return { day: list.filter((r) => r.day === keys.day).length, month: list.filter((r) => r.month === keys.month).length };\n}\n\nfunction checkLimits(dayCount, monthCount, limits = LIMITS) {\n  if (monthCount >= limits.perMonth) return { ok: false, reason: 'limit_month' };\n  if (dayCount >= limits.perDay) return { ok: false, reason: 'limit_day' };\n  return { ok: true };\n}\n\nconst OK_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];\nconst MAX_BYTES = 5 * 1024 * 1024;\nconst MAX_PDF_PAGES = 3;\n\nfunction validateUpload(files) {\n  if (!files || files.length === 0) return { ok: false, message: 'Add at least one file.' };\n  if (files.length > 3) return { ok: false, message: 'Up to 3 files, please.' };\n  for (const f of files) {\n    if (!OK_TYPES.includes(f.type) || !(f.size > 0) || f.size > MAX_BYTES)\n      return { ok: false, message: 'Use JPG, PNG or PDF files under 5 MB.' };\n    // Each PDF page is read as text and as a picture, so long PDFs cost far more than the budget allows.\n    if (f.type === 'application/pdf' && f.pages > MAX_PDF_PAGES) return { ok: false, message: 'PDFs can be up to 3 pages each.' };\n  }\n  return { ok: true };\n}\n\n/** The success response the page shows. */\nfunction buildResponse(extraction, bio, checkedOn, seconds) {\n  const fields = (extraction && extraction.fields) || {};\n  return {\n    ok: true, mode: 'live', checkedOn, seconds,\n    record: {\n      fields: FIELDS.map(({ key, label }) => {\n        const f = fields[key];\n        const has = key === 'microchip' ? hasChip(f) : f && present(f.value);\n        return { key, label, value: has ? String(f.value) : null, source: has ? (f.source ?? null) : null };\n      }),\n      vaccines: ((extraction && extraction.vaccines) || []).map((v) => ({\n        name: v.name, given: v.given ?? null, due: v.due ?? null, dueRaw: v.dueRaw ?? null, source: v.source ?? null,\n      })),\n    },\n    bio,\n    flags: computeFlags(extraction, checkedOn),\n  };\n}\n\n// ---- node code ----\n\nconst keys = $('Prepare').first().json.keys;\nconst rows = $input.all().map((i) => i.json).filter((r) => r && r.day);\nconst n = countRuns(rows, keys);\n// The log already includes this run's own row, so compare the runs before it.\nconst res = checkLimits(n.day - 1, n.month - 1);\nif (!res.ok) return [{ json: { allowed: false, response: { ok: false, reason: res.reason, message: \"Today's demo limit is reached. Try a sample instead.\" } } }];\nreturn [{ json: { allowed: true } }];"
+      },
+      "notes": "Why Code: counts this run plus all others in the run log (one row per run, so simultaneous runs see each other) and applies the shared, tested limits.",
+      "executeOnce": true
+    },
+    {
+      "id": "allowed-",
+      "name": "Allowed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "Allowed?",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "extract",
+      "name": "Extract",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        0
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Prepare').first().json.extractBody) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI account 3"
+        }
+      }
+    },
+    {
+      "id": "flags",
+      "name": "Flags",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Why Code: parses the OpenAI Responses output and builds the bio request from extracted facts only.\n// Shared logic below is pasted from demo/logic/intake-logic.mjs by build-workflow.mjs. Do not edit here.\n// Shelter Intake Demo: pure logic shared by the n8n workflow (pasted into Code nodes with \"export \" removed)\n// and the web page. No imports, no Node-only APIs.\n// Field order: Petstablished's add-pet form is not public (checked 2026-11-23), so this is a typical shelter order.\n\nconst FIELDS = [\n  ['name', 'Name'], ['species', 'Species'], ['breed_primary', 'Primary breed'], ['breed_secondary', 'Secondary breed / mix'],\n  ['sex', 'Sex'], ['altered', 'Spayed/neutered'], ['age', 'Age'], ['size', 'Size'], ['weight', 'Weight'],\n  ['color', 'Color / coat'], ['microchip', 'Microchip'], ['intake_date', 'Intake date'], ['intake_type', 'Intake type'],\n  ['surrender_reason', 'Reason for surrender'], ['medical_history', 'Medical history'], ['medications', 'Medications'],\n  ['good_with_kids', 'Good with kids'], ['good_with_dogs', 'Good with dogs'], ['good_with_cats', 'Good with cats'],\n  ['house_trained', 'House-trained'], ['energy_level', 'Energy level'], ['behavior_notes', 'Behavior notes'],\n].map(([key, label]) => ({ key, label }));\n\nconst LIMITS = { perDay: 8, perMonth: 150 };\n\nconst DOC_NAMES = { surrender: 'surrender form', vet: 'vet record', vaccine: 'vaccine card' };\nconst docName = (d) => DOC_NAMES[d] || d || 'paperwork';\nconst labelOf = (key) => (FIELDS.find((f) => f.key === key) || { label: key }).label;\nconst isoDate = (s) => typeof s === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));\nconst addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);\nconst present = (v) => v !== null && v !== undefined && String(v).trim() !== '';\n// \"None on file\", \"N/A\", \"Not chipped\" mean there is no microchip number.\nconst NO_CHIP = /^\\s*(none|n\\/?a|unknown|not\\b|no\\b)/i;\nconst hasChip = (f) => !!f && present(f.value) && !NO_CHIP.test(String(f.value));\n\n/** Things staff should check, warnings first. */\nfunction computeFlags(extraction, checkedOn) {\n  const fields = (extraction && extraction.fields) || {};\n  const vaccines = (extraction && extraction.vaccines) || [];\n  const hasAnything = Object.values(fields).some((f) => f && present(f.value) && f.value !== 'unknown') || vaccines.length > 0;\n  if (!hasAnything) return [{ level: 'warn', text: 'No animal details found in these files' }];\n\n  const flags = [];\n  const soon = addDays(checkedOn, 30);\n  for (const v of vaccines) {\n    if (!isoDate(v.due)) {\n      flags.push({ level: 'warn', text: `${v.name}: due date unclear (\"${v.dueRaw ?? v.due ?? 'not given'}\")` });\n    } else if (v.due < checkedOn) {\n      flags.push({ level: 'warn', text: `${v.name} is overdue (due ${v.due})` });\n    } else if (v.due <= soon) {\n      flags.push({ level: 'warn', text: `${v.name} is due soon (${v.due})` });\n    }\n  }\n  if (!hasChip(fields.microchip)) flags.push({ level: 'warn', text: 'No microchip number found' });\n  for (const c of (extraction.conflicts || [])) {\n    const parts = (c.values || []).map((x) => `${docName(x.document)} says \"${x.value}\"`).join(', ');\n    flags.push({ level: 'warn', text: `${labelOf(c.field)} differs: ${parts}` });\n  }\n  for (const u of (extraction.unreadable || [])) {\n    flags.push({ level: 'warn', text: `Couldn't read ${labelOf(u.field)} on the ${docName(u.document)}` });\n  }\n  for (const key of ['good_with_kids', 'good_with_dogs', 'good_with_cats']) {\n    const v = fields[key] && fields[key].value;\n    if (!present(v) || v === 'unknown') flags.push({ level: 'info', text: `${labelOf(key)}: not stated in the paperwork` });\n  }\n  return [...flags.filter((f) => f.level === 'warn'), ...flags.filter((f) => f.level === 'info')];\n}\n\n/** Counter keys for the run limits, by UTC date. */\nfunction limitKeys(now) {\n  const iso = now.toISOString();\n  return { day: `day:${iso.slice(0, 10)}`, month: `month:${iso.slice(0, 7)}` };\n}\n\n/** Runs so far, from the run log (one row per run: {day, month}). */\nfunction countRuns(rows, keys) {\n  const list = rows || [];\n  return { day: list.filter((r) => r.day === keys.day).length, month: list.filter((r) => r.month === keys.month).length };\n}\n\nfunction checkLimits(dayCount, monthCount, limits = LIMITS) {\n  if (monthCount >= limits.perMonth) return { ok: false, reason: 'limit_month' };\n  if (dayCount >= limits.perDay) return { ok: false, reason: 'limit_day' };\n  return { ok: true };\n}\n\nconst OK_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];\nconst MAX_BYTES = 5 * 1024 * 1024;\nconst MAX_PDF_PAGES = 3;\n\nfunction validateUpload(files) {\n  if (!files || files.length === 0) return { ok: false, message: 'Add at least one file.' };\n  if (files.length > 3) return { ok: false, message: 'Up to 3 files, please.' };\n  for (const f of files) {\n    if (!OK_TYPES.includes(f.type) || !(f.size > 0) || f.size > MAX_BYTES)\n      return { ok: false, message: 'Use JPG, PNG or PDF files under 5 MB.' };\n    // Each PDF page is read as text and as a picture, so long PDFs cost far more than the budget allows.\n    if (f.type === 'application/pdf' && f.pages > MAX_PDF_PAGES) return { ok: false, message: 'PDFs can be up to 3 pages each.' };\n  }\n  return { ok: true };\n}\n\n/** The success response the page shows. */\nfunction buildResponse(extraction, bio, checkedOn, seconds) {\n  const fields = (extraction && extraction.fields) || {};\n  return {\n    ok: true, mode: 'live', checkedOn, seconds,\n    record: {\n      fields: FIELDS.map(({ key, label }) => {\n        const f = fields[key];\n        const has = key === 'microchip' ? hasChip(f) : f && present(f.value);\n        return { key, label, value: has ? String(f.value) : null, source: has ? (f.source ?? null) : null };\n      }),\n      vaccines: ((extraction && extraction.vaccines) || []).map((v) => ({\n        name: v.name, given: v.given ?? null, due: v.due ?? null, dueRaw: v.dueRaw ?? null, source: v.source ?? null,\n      })),\n    },\n    bio,\n    flags: computeFlags(extraction, checkedOn),\n  };\n}\n\n// ---- node code ----\n\nconst r = $input.first().json;\nconst msg = (r.output || []).find((o) => o.type === 'message');\nconst text = msg && (msg.content || []).find((c) => c.type === 'output_text');\nconst extraction = JSON.parse(text.text);\nconst facts = {};\nfor (const [k, v] of Object.entries(extraction.fields || {})) if (v && v.value !== null && v.value !== '' && v.value !== 'unknown') facts[k] = v.value;\nfor (const c of (extraction.conflicts || [])) delete facts[c.field]; // documents disagree: keep it out of the bio\nfor (const u of (extraction.unreadable || [])) if (!facts[u.field]) delete facts[u.field];\nif (/^\\s*(none|n\\/?a|unknown|not\\b|no\\b)/i.test(String(facts.microchip || ''))) delete facts.microchip;\nif ((extraction.vaccines || []).length) facts.vaccines_up_to_date = computeFlags(extraction, new Date().toISOString().slice(0, 10)).every((f) => !/overdue/.test(f.text));\nconst bioBody = { model: \"gpt-4.1-mini\", store: false, temperature: 0.7, max_output_tokens: 400,\n  input: [{ role: 'user', content: [{ type: 'input_text', text: \"Write an adoption bio for a shelter dog from the JSON facts below.\\nRules: 80-120 words. Warm, upbeat, plain words. The first sentence uses the dog's name. Use ONLY the facts in the JSON; do not mention anything that is missing, null or \\\"unknown\\\", and do not add personality traits, health claims, routines (e.g. \\\"daily\\\") or promises that are not in the facts. Do not mention the previous owner, their name, or where they live. Be honest but kind about needs (e.g. \\\"needs a tall fenced yard\\\", \\\"would do best as the only pet\\\" only if the facts say so). No relative time words (\\\"this year\\\", \\\"recently\\\", \\\"last month\\\"): the bio may be read years later, so give the month and year or leave the date out. No emojis, no hashtags. End with the line \\\"Ask about NAME!\\\" using the dog's name. Return only the bio text.\" + '\\n\\nFacts:\\n' + JSON.stringify(facts) }] }] };\nreturn [{ json: { extraction, bioBody, usage: r.usage || null } }];"
+      },
+      "notes": "Why Code: parses the OpenAI Responses output and builds the bio request from extracted facts only.",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "bio",
+      "name": "Bio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        0
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.bioBody) }}",
+        "options": {
+          "timeout": 25000
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI account 3"
+        }
+      }
+    },
+    {
+      "id": "build-response",
+      "name": "Build Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Why Code: assembles the final response with the shared, tested buildResponse().\n// Shared logic below is pasted from demo/logic/intake-logic.mjs by build-workflow.mjs. Do not edit here.\n// Shelter Intake Demo: pure logic shared by the n8n workflow (pasted into Code nodes with \"export \" removed)\n// and the web page. No imports, no Node-only APIs.\n// Field order: Petstablished's add-pet form is not public (checked 2026-11-23), so this is a typical shelter order.\n\nconst FIELDS = [\n  ['name', 'Name'], ['species', 'Species'], ['breed_primary', 'Primary breed'], ['breed_secondary', 'Secondary breed / mix'],\n  ['sex', 'Sex'], ['altered', 'Spayed/neutered'], ['age', 'Age'], ['size', 'Size'], ['weight', 'Weight'],\n  ['color', 'Color / coat'], ['microchip', 'Microchip'], ['intake_date', 'Intake date'], ['intake_type', 'Intake type'],\n  ['surrender_reason', 'Reason for surrender'], ['medical_history', 'Medical history'], ['medications', 'Medications'],\n  ['good_with_kids', 'Good with kids'], ['good_with_dogs', 'Good with dogs'], ['good_with_cats', 'Good with cats'],\n  ['house_trained', 'House-trained'], ['energy_level', 'Energy level'], ['behavior_notes', 'Behavior notes'],\n].map(([key, label]) => ({ key, label }));\n\nconst LIMITS = { perDay: 8, perMonth: 150 };\n\nconst DOC_NAMES = { surrender: 'surrender form', vet: 'vet record', vaccine: 'vaccine card' };\nconst docName = (d) => DOC_NAMES[d] || d || 'paperwork';\nconst labelOf = (key) => (FIELDS.find((f) => f.key === key) || { label: key }).label;\nconst isoDate = (s) => typeof s === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));\nconst addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);\nconst present = (v) => v !== null && v !== undefined && String(v).trim() !== '';\n// \"None on file\", \"N/A\", \"Not chipped\" mean there is no microchip number.\nconst NO_CHIP = /^\\s*(none|n\\/?a|unknown|not\\b|no\\b)/i;\nconst hasChip = (f) => !!f && present(f.value) && !NO_CHIP.test(String(f.value));\n\n/** Things staff should check, warnings first. */\nfunction computeFlags(extraction, checkedOn) {\n  const fields = (extraction && extraction.fields) || {};\n  const vaccines = (extraction && extraction.vaccines) || [];\n  const hasAnything = Object.values(fields).some((f) => f && present(f.value) && f.value !== 'unknown') || vaccines.length > 0;\n  if (!hasAnything) return [{ level: 'warn', text: 'No animal details found in these files' }];\n\n  const flags = [];\n  const soon = addDays(checkedOn, 30);\n  for (const v of vaccines) {\n    if (!isoDate(v.due)) {\n      flags.push({ level: 'warn', text: `${v.name}: due date unclear (\"${v.dueRaw ?? v.due ?? 'not given'}\")` });\n    } else if (v.due < checkedOn) {\n      flags.push({ level: 'warn', text: `${v.name} is overdue (due ${v.due})` });\n    } else if (v.due <= soon) {\n      flags.push({ level: 'warn', text: `${v.name} is due soon (${v.due})` });\n    }\n  }\n  if (!hasChip(fields.microchip)) flags.push({ level: 'warn', text: 'No microchip number found' });\n  for (const c of (extraction.conflicts || [])) {\n    const parts = (c.values || []).map((x) => `${docName(x.document)} says \"${x.value}\"`).join(', ');\n    flags.push({ level: 'warn', text: `${labelOf(c.field)} differs: ${parts}` });\n  }\n  for (const u of (extraction.unreadable || [])) {\n    flags.push({ level: 'warn', text: `Couldn't read ${labelOf(u.field)} on the ${docName(u.document)}` });\n  }\n  for (const key of ['good_with_kids', 'good_with_dogs', 'good_with_cats']) {\n    const v = fields[key] && fields[key].value;\n    if (!present(v) || v === 'unknown') flags.push({ level: 'info', text: `${labelOf(key)}: not stated in the paperwork` });\n  }\n  return [...flags.filter((f) => f.level === 'warn'), ...flags.filter((f) => f.level === 'info')];\n}\n\n/** Counter keys for the run limits, by UTC date. */\nfunction limitKeys(now) {\n  const iso = now.toISOString();\n  return { day: `day:${iso.slice(0, 10)}`, month: `month:${iso.slice(0, 7)}` };\n}\n\n/** Runs so far, from the run log (one row per run: {day, month}). */\nfunction countRuns(rows, keys) {\n  const list = rows || [];\n  return { day: list.filter((r) => r.day === keys.day).length, month: list.filter((r) => r.month === keys.month).length };\n}\n\nfunction checkLimits(dayCount, monthCount, limits = LIMITS) {\n  if (monthCount >= limits.perMonth) return { ok: false, reason: 'limit_month' };\n  if (dayCount >= limits.perDay) return { ok: false, reason: 'limit_day' };\n  return { ok: true };\n}\n\nconst OK_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];\nconst MAX_BYTES = 5 * 1024 * 1024;\nconst MAX_PDF_PAGES = 3;\n\nfunction validateUpload(files) {\n  if (!files || files.length === 0) return { ok: false, message: 'Add at least one file.' };\n  if (files.length > 3) return { ok: false, message: 'Up to 3 files, please.' };\n  for (const f of files) {\n    if (!OK_TYPES.includes(f.type) || !(f.size > 0) || f.size > MAX_BYTES)\n      return { ok: false, message: 'Use JPG, PNG or PDF files under 5 MB.' };\n    // Each PDF page is read as text and as a picture, so long PDFs cost far more than the budget allows.\n    if (f.type === 'application/pdf' && f.pages > MAX_PDF_PAGES) return { ok: false, message: 'PDFs can be up to 3 pages each.' };\n  }\n  return { ok: true };\n}\n\n/** The success response the page shows. */\nfunction buildResponse(extraction, bio, checkedOn, seconds) {\n  const fields = (extraction && extraction.fields) || {};\n  return {\n    ok: true, mode: 'live', checkedOn, seconds,\n    record: {\n      fields: FIELDS.map(({ key, label }) => {\n        const f = fields[key];\n        const has = key === 'microchip' ? hasChip(f) : f && present(f.value);\n        return { key, label, value: has ? String(f.value) : null, source: has ? (f.source ?? null) : null };\n      }),\n      vaccines: ((extraction && extraction.vaccines) || []).map((v) => ({\n        name: v.name, given: v.given ?? null, due: v.due ?? null, dueRaw: v.dueRaw ?? null, source: v.source ?? null,\n      })),\n    },\n    bio,\n    flags: computeFlags(extraction, checkedOn),\n  };\n}\n\n// ---- node code ----\n\nconst prev = $('Flags').first().json;\nconst r = $input.first().json;\nconst msg = (r.output || []).find((o) => o.type === 'message');\nconst bio = ((msg && (msg.content || []).find((c) => c.type === 'output_text')) || {}).text || '';\nconst checkedOn = new Date().toISOString().slice(0, 10);\nconst seconds = Math.round((Date.now() - $('Prepare').first().json.startedAt) / 100) / 10;\nconst response = buildResponse(prev.extraction, bio.trim(), checkedOn, seconds);\nresponse.usage = { extract: prev.usage, bio: r.usage || null, model: \"gpt-4.1-mini\" };\nreturn [{ json: { response } }];"
+      },
+      "notes": "Why Code: assembles the final response with the shared, tested buildResponse().",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "ai-error",
+      "name": "AI Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2200,
+        220
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"response\":{\"ok\":false,\"reason\":\"ai_error\",\"message\":\"The demo couldn't finish. Try a sample instead.\"}}",
+        "options": {}
+      }
+    },
+    {
+      "id": "respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Intake In": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Files OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Files OK?": {
+      "main": [
+        [
+          {
+            "node": "Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Run": {
+      "main": [
+        [
+          {
+            "node": "Get Runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Runs": {
+      "main": [
+        [
+          {
+            "node": "Check Limits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Limits": {
+      "main": [
+        [
+          {
+            "node": "Allowed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allowed?": {
+      "main": [
+        [
+          {
+            "node": "Extract",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract": {
+      "main": [
+        [
+          {
+            "node": "Flags",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flags": {
+      "main": [
+        [
+          {
+            "node": "Bio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bio": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Response": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Error": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "executionTimeout": 120
+  }
+}
